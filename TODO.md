@@ -22,8 +22,6 @@
 * Can we test that a thread whose future is unreachable is reclaimed
   by the GC?
 
-* Benchmark. Measure the overhead compared with sequential execution.
-
 ## Release
 
 * Before releasing, use `cppo` to get rid of the debugging support fields
@@ -32,9 +30,10 @@
 ## LATER
 
 * Consider building a form of granularity control inside `yield`.
-  A call to `yield` really yields only one out of `K` times.
+  A call to `yield` could really yield only one out of `K` times.
   One counter per thread, stored in the record `thread`.
   The global state lets us access the current thread via `s.current`.
+  How do we set `K`? Can it be auto-adjusted?
 
 * It is currently *not* OK to let a continuation be reclaimed by the GC
   without explicitly discontinuing it.
