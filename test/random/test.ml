@@ -40,8 +40,6 @@ type syntax =
     int -> syntax
 | BoolLit :
     bool -> syntax
-| Seq :
-    syntax * syntax -> syntax
 | Let :
     syntax * syntax -> syntax
 | Yield :
@@ -55,8 +53,6 @@ type syntax =
 | Wait :
     syntax -> syntax
 
-let yield s =
-  Seq (Yield, s)
 
 (* de Bruijn indices. *)
 
@@ -67,7 +63,6 @@ let rec occurs (x : int) (s : syntax) =
   | BoolLit _
   | Yield
     -> false
-  | Seq (s1, s2)
   | Conjunction (s1, s2)
   | Disjunction (s1, s2)
     -> occurs x s1 || occurs x s2
@@ -76,6 +71,30 @@ let rec occurs (x : int) (s : syntax) =
   | Spawn s
   | Wait s ->
       occurs x s
+
+let rec lift limit k s =
+  match s with
+  | Var x ->
+      if x < limit then s else Var (x + k)
+  | BoolLit _
+  | Yield
+    -> s
+  | Conjunction (s1, s2) ->
+      Conjunction (lift limit k s1, lift limit k s2)
+  | Disjunction (s1, s2) ->
+      Disjunction (lift limit k s1, lift limit k s2)
+  | Let (s1, s2) ->
+      Let (lift limit k s1, lift (limit+1) k s2)
+  | Spawn s ->
+      Spawn (lift limit k s)
+  | Wait s ->
+      Wait (lift limit k s)
+
+let[@inline] up k s =
+  lift 0 k s
+
+let yield s =
+  Let (Yield, up 1 s)
 
 (* Types. *)
 
@@ -187,8 +206,6 @@ let rec normalize (s : syntax) : syntax =
   | BoolLit _
   | Yield
     -> s
-  | Seq (s1, s2) ->
-      seq s1 (normalize s2)
   | Conjunction (s1, s2) ->
       Conjunction (normalize s1, normalize s2)
   | Disjunction (s1, s2) ->
@@ -200,8 +217,6 @@ let rec normalize (s : syntax) : syntax =
 
 and seq s1 s2 =
   match s1 with
-  | Seq (s1a, s1b) ->
-      seq s1a (seq s1b s2)
   | Let (s1a, s1b) ->
 *)
 
@@ -217,13 +232,6 @@ let rec shrink budget (s : syntax) : syntax =
     | BoolLit _
     | Yield
       ->s
-    | Seq (s1, s2) ->
-        if Random.bool() then
-          (* Drop all of [s1]. *)
-          shrink budget s2
-        else
-          let budget1, budget2 = split budget in
-          Seq (shrink budget1 s1, shrink budget2 s2)
     | Let (s1, s2) ->
         if Random.bool() && not (occurs 0 s2) then
           let budget1, budget2 = split budget in
@@ -283,7 +291,7 @@ let asBool v =
 let vUnit () =
   VUnit
 
-let asUnit v =
+let _asUnit v =
   match v with VUnit -> () | _ -> assert false
 
 let vFut fut =
@@ -299,9 +307,6 @@ let rec eval env (s : syntax) : value =
   | BoolLit b ->
       b
       |> vBool
-  | Seq (s1, s2) ->
-      let () = eval env s1 |> asUnit in
-      eval env s2
   | Let (s1, s2) ->
       let v1 = eval env s1 in
       let env = extend env v1 in
