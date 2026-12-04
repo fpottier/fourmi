@@ -53,7 +53,6 @@ type syntax =
 | Wait :
     syntax -> syntax
 
-
 (* de Bruijn indices. *)
 
 let rec occurs (x : int) (s : syntax) =
@@ -95,6 +94,67 @@ let[@inline] up k s =
 
 let yield s =
   Let (Yield, up 1 s)
+
+(* A printer. *)
+
+(* Variables are converted on the fly to de Bruijn levels. *)
+
+module P = struct
+open PPrint
+
+let nested w doc =
+  (* Indent by 2, then emit a breakable space of width [w], followed with [doc]. *)
+  nest 2 (break w ^^ doc)
+
+let rec print n (s : syntax) : document =
+  group @@
+  match s with
+  | Var x ->
+      let x = n-1 - x in
+      utf8format "x%d" x
+  | BoolLit b ->
+      utf8format "%b" b
+  | Let (s1, s2) ->
+      (* Costly; but helpful? If the variable is not used, replace it
+         with a wildcard pattern. *)
+      let x =
+        if occurs 0 s2 then sprintf "x%d" n
+        else "_"
+      in
+      group (
+        utf8format "let %s =" x ^^
+        nested 1 (print n s1) ^/^
+        utf8format "in"
+      ) ^^ hardline ^^
+      print (n+1) s2
+  | Yield ->
+      utf8format "yield()"
+  | Conjunction (s1, s2) ->
+      utf8format "conjunction" ^/^
+      print_task n s1 ^/^
+      print_task n s2
+  | Disjunction (s1, s2) ->
+      utf8format "disjunction" ^/^
+      print_task n s1 ^/^
+      print_task n s2
+  | Spawn s ->
+      utf8format "spawn" ^/^
+      print_task n s
+  | Wait s ->
+      utf8format "wait" ^/^
+      print n s
+
+and print_task n (s : syntax) : document =
+  lparen ^^
+  utf8format "fun () ->" ^^
+  nested 1 (print n s) ^^
+  break 0 ^^
+  rparen
+
+let print (c : out_channel) (s : syntax) : unit =
+  PPrint.ToChannel.pretty 0.8 80 c (print 0 s ^^ hardline)
+
+end (* P *)
 
 (* Types. *)
 
@@ -385,7 +445,20 @@ let rec test sh s =
 
 let test budget =
   let s = generate empty TyBool budget in
-  test 10 s
+  try
+    test 10 s
+  with FailedAndShrunk s ->
+    P.print stderr s;
+    exit 1
+
+(* TODO temporary *)
+
+let () =
+  if false then begin
+    let s = generate empty TyBool 10 in
+    P.print stderr s;
+    exit 0
+  end
 
 (* The main program. *)
 

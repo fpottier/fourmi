@@ -18,5 +18,6 @@
   (depends
     (ocaml (>= 5.5))
     (fix (and :with-test (>= 20261126)))
+    (pprint :with-test)
   )
 )
