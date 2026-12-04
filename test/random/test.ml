@@ -1,26 +1,28 @@
 open Printf
 open Generate
+module L = SkewBinaryRandomAccessList
 
 (* Environments. *)
 
 type 'a env =
-  'a list
+  'a L.rlist
 
 let empty =
-  []
+  L.empty
 
 let lookup env x =
-  List.nth env x
+  L.lookup x env
 
 let extend env v =
-  v :: env
+  L.cons v env
 
 let rec number i env =
-  match env with
-  | [] ->
-      []
-  | ty :: env ->
-      (i, ty) :: number (i+1) env
+  if L.is_empty env then
+    []
+  else
+    let ty = L.head env
+    and env = L.tail env in
+    (i, ty) :: number (i+1) env
 
 (* Splitting a random budget. *)
 
@@ -55,6 +57,25 @@ type syntax =
 
 let yield s =
   Seq (Yield, s)
+
+(* de Bruijn indices. *)
+
+let rec occurs (x : int) (s : syntax) =
+  match s with
+  | Var y ->
+      x = y
+  | BoolLit _
+  | Yield
+    -> false
+  | Seq (s1, s2)
+  | Conjunction (s1, s2)
+  | Disjunction (s1, s2)
+    -> occurs x s1 || occurs x s2
+  | Let (s1, s2) ->
+      occurs x s1 || occurs (x+1) s2
+  | Spawn s
+  | Wait s ->
+      occurs x s
 
 (* Types. *)
 
@@ -157,6 +178,77 @@ and generate (env : ty env) (target : ty) (budget : int) : syntax =
       wait env target budget @
       local env target budget
     )
+
+(* A normalizer. *)
+(* TODO
+let rec normalize (s : syntax) : syntax =
+  match s with
+  | Var _
+  | BoolLit _
+  | Yield
+    -> s
+  | Seq (s1, s2) ->
+      seq s1 (normalize s2)
+  | Conjunction (s1, s2) ->
+      Conjunction (normalize s1, normalize s2)
+  | Disjunction (s1, s2) ->
+      Disjunction (normalize s1, normalize s2)
+  | Spawn s ->
+      Spawn (normalize s)
+  | Wait s ->
+      Wait (normalize s)
+
+and seq s1 s2 =
+  match s1 with
+  | Seq (s1a, s1b) ->
+      seq s1a (seq s1b s2)
+  | Let (s1a, s1b) ->
+*)
+
+(* A type-preserving shrinker. *)
+
+let rec shrink budget (s : syntax) : syntax =
+  assert (0 <= budget);
+  if budget = 0 then s
+  else
+    let budget = budget - 1 in
+    match s with
+    | Var _
+    | BoolLit _
+    | Yield
+      ->s
+    | Seq (s1, s2) ->
+        if Random.bool() then
+          (* Drop all of [s1]. *)
+          shrink budget s2
+        else
+          let budget1, budget2 = split budget in
+          Seq (shrink budget1 s1, shrink budget2 s2)
+    | Let (s1, s2) ->
+        if Random.bool() && not (occurs 0 s2) then
+          let budget1, budget2 = split budget in
+          Let (shrink budget1 s1, shrink budget2 s2)
+        else
+          (* Drop all of [s1]. *)
+          shrink budget s2
+    | Conjunction (s1, s2) ->
+        if Random.bool() then
+          (* Drop the conjunction. *)
+          if Random.bool() then shrink budget s1 else shrink budget s2
+        else
+          let budget1, budget2 = split budget in
+          Conjunction (shrink budget1 s1, shrink budget2 s2)
+    | Disjunction (s1, s2) ->
+        if Random.bool() then
+          (* Drop the conjunction. *)
+          if Random.bool() then shrink budget s1 else shrink budget s2
+        else
+          let budget1, budget2 = split budget in
+          Disjunction (shrink budget1 s1, shrink budget2 s2)
+    | Spawn s ->
+        Spawn (shrink budget s)
+    | Wait s ->
+        Wait (shrink budget s)
 
 (* The signature of an implementation. *)
 
@@ -261,14 +353,34 @@ let related (v1 : R.value) (v2 : C.value) =
 
 (* One test run. *)
 
-exception Fail
+exception Failed
 
-let test budget =
-  let s = generate empty TyBool budget in
+let run s =
   let rv = R.run s in
   let cv = C.run s in
   if not (related rv cv) then
-    raise Fail
+    raise Failed
+
+(* One test run, with shrinking iterations [sh]. *)
+
+exception FailedAndShrunk of syntax
+
+let rec test sh s =
+  try
+    run s
+  with Failed ->
+    if sh = 0 then
+      raise (FailedAndShrunk s)
+    else
+      let s' = shrink 1 s in
+      let budget = sh - 1 in
+      test budget s';
+      (* The failure has disappeared. Not good. Keep [s] and continue. *)
+      test budget s
+
+let test budget =
+  let s = generate empty TyBool budget in
+  test 10 s
 
 (* The main program. *)
 
