@@ -106,6 +106,9 @@ let nested w doc =
   (* Indent by 2, then emit a breakable space of width [w], followed with [doc]. *)
   nest 2 (break w ^^ doc)
 
+let parens doc =
+  lparen ^^ nested 0 doc ^^ break 0 ^^ rparen
+
 let rec print n (s : syntax) : document =
   group @@
   match s with
@@ -142,7 +145,7 @@ let rec print n (s : syntax) : document =
       print_task n s
   | Wait s ->
       utf8format "wait" ^/^
-      print n s
+      parens (print n s)
 
 and print_task n (s : syntax) : document =
   lparen ^^
