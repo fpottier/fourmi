@@ -194,6 +194,10 @@ let generate_type () =
 
 (* [target] is the desired type. *)
 
+(* If [top] is true then generating a [let] construct is permitted,
+   otherwise it is disallowed. This is used to avoid nesting [let]
+   construct in an unnatural (and unnecessary) way. *)
+
 let var (env : ty env) (target : ty) : syntax choices =
   number 0 env
   |> List.filter_map (fun (i, ty) -> if ty = target then Some (Var i) else None)
@@ -216,7 +220,10 @@ let rec conjunction (env : ty env) (target : ty) (budget : int) : syntax choices
   | TyBool ->
       singleton 1 @@ fun () ->
       let budget1, budget2 = split budget in
-      Conjunction (generate env TyBool budget1, generate env TyBool budget2)
+      Conjunction (
+        generate true env TyBool budget1,
+        generate true env TyBool budget2
+      )
   | _ ->
       nope
 
@@ -225,7 +232,10 @@ and disjunction (env : ty env) (target : ty) (budget : int) : syntax choices =
   | TyBool ->
       singleton 1 @@ fun () ->
       let budget1, budget2 = split budget in
-      Disjunction (generate env TyBool budget1, generate env TyBool budget2)
+      Disjunction (
+        generate true env TyBool budget1,
+        generate true env TyBool budget2
+      )
   | _ ->
       nope
 
@@ -233,25 +243,25 @@ and spawn (env : ty env) (target : ty) (budget : int) : syntax choices =
   match target with
   | TyFut target ->
       singleton 1 @@ fun () ->
-      Spawn (generate env target budget)
+      Spawn (generate true env target budget)
   | _ ->
       nope
 
 and wait (env : ty env) (target : ty) (budget : int) : syntax choices =
   singleton 1 @@ fun () ->
-  Wait (generate env (TyFut target) budget)
+  Wait (generate false env (TyFut target) budget)
 
 and local (env : ty env) (target : ty) (budget : int) : syntax choices =
   singleton 3 @@ fun () ->
   let ty = generate_type() in
   let budget1, budget2 = split budget in
   Let (
-    generate env ty budget1,
+    generate false env ty budget1,
     let env = extend env ty in
-    generate env target budget2
+    generate true env target budget2
   )
 
-and generate (env : ty env) (target : ty) (budget : int) : syntax =
+and generate (top : bool) (env : ty env) (target : ty) (budget : int) : syntax =
   assert (0 <= budget);
   if budget = 0 then
     (* The target size is zero. Produce a variable or a closed expression
@@ -270,7 +280,7 @@ and generate (env : ty env) (target : ty) (budget : int) : syntax =
       disjunction env target budget @
       spawn env target budget @
       wait env target budget @
-      local env target budget
+      if top then local env target budget else [||]
     )
 
 (* A normalizer. *)
@@ -459,7 +469,7 @@ let rec test sh s =
       test budget s
 
 let test budget =
-  let s = generate empty TyBool budget in
+  let s = generate true empty TyBool budget in
   try
     test 10 s
   with FailedAndShrunk s ->
@@ -469,8 +479,8 @@ let test budget =
 (* TODO temporary *)
 
 let () =
-  if false then begin
-    let s = generate empty TyBool 10 in
+  if true then begin
+    let s = generate true empty TyBool 15 in
     P.print stderr s;
     exit 0
   end
