@@ -109,7 +109,7 @@ let nested w doc =
 let parens doc =
   lparen ^^ nested 0 doc ^^ break 0 ^^ rparen
 
-let rec print n (s : syntax) : document =
+let rec syntax0 n (s : syntax) : document =
   group @@
   match s with
   | Var x ->
@@ -117,6 +117,15 @@ let rec print n (s : syntax) : document =
       utf8format "x%d" x
   | BoolLit b ->
       utf8format "%b" b
+  | _ ->
+      parens (syntax n s)
+
+and syntax1 n (s : syntax) : document =
+  group @@
+  match s with
+  | Var _
+  | BoolLit _ ->
+      syntax0 n s
   | Let (s1, s2) ->
       (* Costly; but helpful? If the variable is not used, replace it
          with a wildcard pattern. *)
@@ -126,36 +135,39 @@ let rec print n (s : syntax) : document =
       in
       group (
         utf8format "let %s =" x ^^
-        nested 1 (print n s1) ^/^
+        nested 1 (syntax1 n s1) ^/^
         utf8format "in"
       ) ^^ hardline ^^
-      print (n+1) s2
+      syntax1 (n+1) s2
   | Yield ->
       utf8format "yield()"
   | Conjunction (s1, s2) ->
       utf8format "conjunction" ^/^
-      print_task n s1 ^/^
-      print_task n s2
+      task n s1 ^/^
+      task n s2
   | Disjunction (s1, s2) ->
       utf8format "disjunction" ^/^
-      print_task n s1 ^/^
-      print_task n s2
+      task n s1 ^/^
+      task n s2
   | Spawn s ->
       utf8format "spawn" ^/^
-      print_task n s
+      task n s
   | Wait s ->
       utf8format "wait" ^/^
-      parens (print n s)
+      syntax0 n s
 
-and print_task n (s : syntax) : document =
+and syntax n (s : syntax) : document =
+  syntax1 n s
+
+and task n (s : syntax) : document =
   lparen ^^
   utf8format "fun () ->" ^^
-  nested 1 (print n s) ^^
+  nested 1 (syntax n s) ^^
   break 0 ^^
   rparen
 
 let print (c : out_channel) (s : syntax) : unit =
-  PPrint.ToChannel.pretty 0.8 80 c (print 0 s ^^ hardline)
+  PPrint.ToChannel.pretty 0.8 80 c (syntax 0 s ^^ hardline)
 
 end (* P *)
 
